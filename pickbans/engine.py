@@ -29,6 +29,9 @@ _EARLY = {"E": 1, "M": 0, "L": -1}
 _TIER_LETTER = {0: "S", 1: "S", 2: "A", 3: "B", 4: "C", 5: "D"}
 
 
+RECS = 10   # picks and bans: the list is always this long
+
+
 def grade(score):
     return next(g for t, g in GRADES if score >= t)
 
@@ -378,11 +381,18 @@ class Engine:
         by = lambda key: sorted(scored.values(), key=key, reverse=True)
         lane_first = lambda r: dict(r, reasons=[r["lane_why"]] + [x for x in r["reasons"] if x != r["lane_why"]][:1]) if r["lane_why"] else r
 
-        picks = by(lambda r: r["score"])[:3]
+        picks = by(lambda r: r["score"])[:RECS]
         counter = []
         if opp or opp2:
             counter = [lane_first(r) for r in by(lambda r: r["parts"]["lane"] * 0.7 + r["score"] * 0.3)
                        if r["parts"]["lane"] > 0.55][:3]
+
+        cheese = [] if any_role else self.cheese(role, ctx, taken, draft["bans"], profile)
+        bans = [] if any_role else self.ban_recs(role, draft, profile, mine, hovers)
+        if len(picks) < RECS:  # always a full list: your pool first, then champions outside it
+            lanes = sorted({lane_of[c] for c in mine}, key=ROLES.index) if any_role else [role]
+            picks += self.outside_picks(role, dict(ctx, lanes=lanes or list(ROLES)),
+                                        taken | {r["id"] for r in cheese + bans}, mine, profile, RECS - len(picks), any_role)
 
         my_champ = me.get("champ")
         pick_champ = my_champ or me.get("hover")
@@ -398,41 +408,48 @@ class Engine:
             "pool_available": len(available),
             "picks": picks,
             "counter": counter,
-            "try": [] if any_role else self.try_this(role, ctx, taken, mine, profile, many=len(available) < 2),
-            "cheese": [] if any_role else self.cheese(role, ctx, taken, draft["bans"], profile),
-            "bans": [] if any_role else self.ban_recs(role, draft, profile, mine, hovers),
+            "cheese": cheese,
+            "bans": bans,
             "missing": self.missing(allies + ([my_champ] if my_champ else []), hovers + ([me.get("hover")] if me.get("hover") else [])),
             "enemy_tags": ctx["ep"]["tags"],
             "my_pick": self.my_pick(pick_champ, opp, ctx_pick) if pick_champ else None,
         }
 
-    def try_this(self, role, ctx, taken, mine, profile, many=False):
-        """A champion you DON'T play that plays like the ones you do, is easy, and is good in this draft.
-        Never the main rec: 1 at most (3 when your pool is empty for this role)."""
+    def outside_picks(self, role, ctx, skip, mine, profile, n, any_role=False):
+        """Champions you DON'T play, to complete the list: good in this draft, close to what you play, not too hard.
+        Always listed after your own pool."""
         from .pool import similarity
-        out = []
-        for cid in self.champs:
-            if cid in mine or cid in taken or not profile.owns(cid) or not self.role_ok(cid, role, profile) or marks.get(cid) == "ban":
-                continue
-            if self.champs[cid]["difficulty"] > 2:
-                continue
-            like, sim = None, 0.0
-            for p in mine:
-                v = similarity(self, cid, p)
-                if v > sim:
-                    like, sim = p, v
-            if mine and sim < 0.7:
-                continue
-            r = self.score(cid, ctx)
-            if r["score"] < (0.45 if many else 0.5):
-                continue
-            first = (f"You never played it, but it plays like your {self.champs[like]['name']}" if like
-                     else "Easy to pick up and good in this draft")
-            extra = [x for x in r["reasons"] if not x.startswith("You play") and x != "High mastery"][:1]
-            ease = ["Easy to pick up"] if self.champs[cid]["difficulty"] == 1 and like else []
-            out.append(dict(r, reasons=[first] + ease + extra, rank=r["score"] * 0.6 + sim * 0.4))
-        out.sort(key=lambda r: -r["rank"])
-        return out[:3 if many else 1]
+        my_lanes = ctx.get("lanes") or [role]
+        out, seen = [], set(skip) | set(mine)
+        # right lane + owned first; only widen if that can't fill the list
+        for need_lane, need_owned in ((True, True), (True, False), (False, False)):
+            tier = []
+            for cid in self.champs:
+                if cid in seen or marks.get(cid) == "ban" or (need_owned and not profile.owns(cid)):
+                    continue
+                lane = next((l for l in my_lanes if self.role_ok(cid, l, profile)), None)
+                if need_lane and not lane:
+                    continue
+                lane = lane or (self.champs[cid]["positions"][0] if any_role else role)
+                like, sim = None, 0.0
+                for p in mine:
+                    v = similarity(self, cid, p)
+                    if v > sim:
+                        like, sim = p, v
+                r = self.score(cid, dict(ctx, role=lane))
+                first = (f"Plays like your {self.champs[like]['name']}" if like and sim >= 0.7
+                         else "Not in your pool")
+                if not profile.owns(cid):
+                    first = "You don't own it"
+                extra = [x for x in r["reasons"] if not x.startswith("You play") and x != "High mastery"][:1]
+                ease = 0.05 * (2 - self.champs[cid]["difficulty"])
+                tier.append(dict(r, reasons=[first] + extra, outside=True, rank=r["score"] + sim * 0.25 + ease))
+            tier.sort(key=lambda r: -r["rank"])
+            out += tier[:n - len(out)]
+            seen |= {r["id"] for r in out}
+            if len(out) >= n:
+                break
+        return out
 
     def cheese(self, role, ctx, taken, bans, profile):
         ep = ctx["ep"]
@@ -527,7 +544,29 @@ class Engine:
             elif marks.get(cid) in ("ban", "hate"):  # marked champions always get a slot, even outside your lane
                 out.append({"id": cid, "score": round(s + 1, 2), "reasons": [why[0] if why else "You marked it"]})
         out.sort(key=lambda r: -r["score"])
-        return out[:3]
+        out = out[:RECS]
+        if len(out) < RECS:  # always a full list: then what's strongest / most played in your lane
+            skip = banned | picked | protect | {r["id"] for r in out}
+            fill = []
+            for cid, c in self.champs.items():
+                if cid in skip:
+                    continue
+                st = self.stat(cid, role)
+                in_lane = bool(st and st["rr"] >= 0.1) or role in c["positions"][:2]
+                tier = self.tier(cid, role)
+                score = TIER_VALUE[tier] * 0.5 + min(0.5, (st["pr"] if st else 0) * 4)
+                if not in_lane:
+                    score -= 10
+                if tier in ("S", "A"):
+                    why = f"{tier} tier in this lane" + (f" ({round(st['wr'] * 100)}% wins)" if st else "")
+                elif st and st["pr"] >= 0.03:
+                    why = f"Picked often here ({round(st['pr'] * 100)}% of games)"
+                else:
+                    why = "Next best ban for this lane"
+                fill.append({"id": cid, "score": round(score, 2), "reasons": [why], "general": True})
+            fill.sort(key=lambda r: -r["score"])
+            out += fill[:RECS - len(out)]
+        return out
 
     def build(self, cid, role):
         """Most played runes + build + skill order for this champion, with icons. Other lane if none in this one."""

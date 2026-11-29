@@ -298,14 +298,24 @@ function notebook(h) {
 function card(r, opts = {}) {
   const c = CH[r.id] || {};
   const g = opts.noGrade ? "" : `<div class="grade ${r.grade}">${r.grade}</div>`;
-  return `<div class="card ${opts.noGrade ? "" : r.grade}">${g}
+  return `<div class="card ${opts.noGrade ? "" : r.grade} ${r.outside ? "outside" : ""}">${g}
     <div class="top">${img(r.id)}<div style="min-width:0"><div class="name">${nm(r.id)} ${mk(r.id)}</div><div class="style">${esc((c.styles || []).join(" · "))}</div></div></div>
     <div class="why">${(r.reasons || []).map(esc).join("<br>")}</div></div>`;
 }
 
+function compact(r, opts = {}) {
+  const g = opts.noGrade ? "" : `<span class="grade-inline ${r.grade}">${r.grade}</span>`;
+  return `<div class="crow ${r.outside ? "outside" : ""}">${img(r.id)}<div class="ctext"><div class="name">${nm(r.id)} ${mk(r.id)}</div>
+    <div class="why" title="${(r.reasons || []).map(esc).join(" · ")}">${esc((r.reasons || [])[0] || "")}</div></div>${g}</div>`;
+}
+
+// top 3 as cards; with opts.long the rest follows as short rows
 function section(title, list, empty, hint = "", opts = {}) {
-  const body = list && list.length ? `<div class="cards">${list.map((r) => card(r, opts)).join("")}</div>` : `<div class="empty">${empty}</div>`;
-  return `<h2>${title}<small>${hint}</small></h2>${body}`;
+  const top = opts.long ? (list || []).slice(0, 3) : list;
+  const rest = opts.long ? (list || []).slice(3) : [];
+  const body = top && top.length ? `<div class="cards">${top.map((r) => card(r, opts)).join("")}</div>` : `<div class="empty">${empty}</div>`;
+  const more = rest.length ? `<div class="crows">${rest.map((r) => compact(r, opts)).join("")}</div>` : "";
+  return `<h2>${title}<small>${hint}</small></h2>${body}${more}`;
 }
 
 function champSelect(s) {
@@ -336,15 +346,12 @@ function champSelect(s) {
   const picking = !me.champ;
   const banPhase = d.my_action === "ban" || (d.bans.length < 10 && !d.enemies.some((e) => e.champ) && !d.allies.some((a) => a.champ));
   let html = banner + teams + chips;
-  if (picking && banPhase) html += `<div class="bans-rec">${section("Ban recs", r.bans, "Nothing scary to ban for you.", "", { noGrade: true })}</div>`;
+  if (picking && banPhase) html += `<div class="bans-rec">${section("Ban recs", r.bans, "Nothing left to ban.", "most important first", { noGrade: true, long: true })}</div>`;
   if (picking) {
-    const noPool = r.pool_size === 0
-      ? `You don't have champions for ${ROLE[r.role] || r.role} in your pool yet — add some on the home screen (My pool).`
-      : `All your ${ROLE[r.role] || r.role} champions are banned or taken.`;
-    html += section("Your picks", r.picks, noPool, "from your pool, for this draft");
+    html += section("Your picks", r.picks, "No champion left to suggest.",
+                    r.pool_available ? "your pool first · dashed = not in your pool" : "nothing from your pool is available · dashed = not in your pool", { long: true });
     const opps = (r.opponents || []).map(nm).join(" + ");
     if (!r.any_role) html += section("Lane counter", r.counter, opps ? `None of your champions counter ${opps} — play safe early.` : "Waiting for your lane opponent to lock…", opps ? `vs ${opps} · your pool` : "your pool");
-    if (r.try && r.try.length) html += `<div class="try-sec">${section("Try this", r.try, "", "not in your pool")}</div>`;
     if (r.cheese.length) html += `<div class="try-sec">${section("Cheese ?", r.cheese, "", "oh btw")}</div>`;
   }
   if (r.my_pick) html += myPick(s, r.my_pick, r.opponent, !!me.champ);

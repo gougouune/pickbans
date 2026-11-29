@@ -42,8 +42,8 @@ print("2) ban Rakan -> first ban:", r["bans"][0]["id"], r["bans"][0]["reasons"])
 assert r["bans"][0]["id"] == "Rakan"
 a.mark("Nami", "ban")   # a champion in my pool: never recommended, gone from the pool
 r = recs()
-print("   ban Nami (in my pool) -> picks:", [x["id"] for x in r["picks"]], "| try:", [x["id"] for x in r["try"]])
-assert "Nami" not in [x["id"] for x in r["picks"]] and "Nami" not in [x["id"] for x in r["try"]]
+print("   ban Nami (in my pool) -> picks:", [x["id"] for x in r["picks"]], "|", len(r["picks"]), "picks")
+assert "Nami" not in [x["id"] for x in r["picks"]] and len(r["picks"]) == 10
 assert "Nami" not in [e["id"] for e in a.state["pool"]["roles"]["UTILITY"]]
 a.mark("Rell", "hate")
 r = recs()

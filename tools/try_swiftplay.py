@@ -55,8 +55,8 @@ for title, sess in [("1) Swiftplay-like, nothing picked yet (no actions)", sessi
     r = e.recommend(d, prof, pool)
     print(f"\n{title}\n   my champ: {me['champ']} | any_role: {r['any_role']} | my lane: {r['my_lane']} | pool {r['pool_available']}/{r['pool_size']}")
     print("   picks:", [(x["id"], x["grade"], x["reasons"][:1]) for x in r["picks"]])
-    print("   counter/try/cheese/bans:", len(r["counter"]), len(r["try"]), len(r["cheese"]), len(r["bans"]), "(must all be 0 without lanes)")
-    assert r["any_role"] and not (r["counter"] or r["try"] or r["cheese"] or r["bans"])
+    print("   picks/counter/cheese/bans:", len(r["picks"]), len(r["counter"]), len(r["cheese"]), len(r["bans"]), "(10 picks, rest 0 without lanes)")
+    assert r["any_role"] and len(r["picks"]) == 10 and not (r["counter"] or r["cheese"] or r["bans"])
     if me["champ"]:
         b = r["my_pick"]["build"]
         print("   runes/build for", me["champ"], "->", bool(b), "lane used:", b and b["role"])
